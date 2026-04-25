@@ -6,12 +6,50 @@
 <title>Turbo Kart Dash</title>
 <style>
 *{margin:0;padding:0;box-sizing:border-box}
-html,body{width:100%;height:100%;overflow:hidden;background:#000;user-select:none}
+html,body{width:100%;height:100%;overflow:hidden;background:#000;user-select:none;-webkit-user-select:none;touch-action:none}
 canvas{display:block;cursor:none}
+.touch-ui{display:none;position:fixed;z-index:10;pointer-events:none}
+.has-touch .touch-ui{display:block}
+.touch-btn{position:fixed;z-index:10;display:none;pointer-events:auto;
+  border-radius:50%;border:3px solid rgba(255,255,255,0.5);
+  background:rgba(255,255,255,0.15);color:rgba(255,255,255,0.8);
+  font:bold 22px sans-serif;text-align:center;
+  -webkit-tap-highlight-color:transparent;touch-action:none;
+  backdrop-filter:blur(2px);-webkit-backdrop-filter:blur(2px)}
+.has-touch .touch-btn{display:flex;align-items:center;justify-content:center}
+.touch-btn.active{background:rgba(255,255,255,0.4);border-color:rgba(255,255,255,0.9)}
+#btn-up{left:30px;bottom:140px;width:68px;height:68px}
+#btn-down{left:30px;bottom:30px;width:68px;height:68px}
+#btn-left{left:0px;bottom:85px;width:58px;height:58px;font-size:18px}
+#btn-right{left:108px;bottom:85px;width:58px;height:58px;font-size:18px}
+#btn-drift{right:15px;bottom:30px;width:76px;height:76px;font-size:14px;border-color:rgba(100,200,255,0.6);color:rgba(100,200,255,0.9)}
+#btn-boost{right:105px;bottom:40px;width:68px;height:68px;font-size:13px;border-color:rgba(255,160,0,0.6);color:rgba(255,160,0,0.9)}
+#btn-pause{right:10px;top:10px;width:40px;height:40px;font-size:18px;border-radius:8px;border-width:2px}
+#btn-start{position:fixed;z-index:20;left:50%;bottom:15%;transform:translateX(-50%);
+  display:none;pointer-events:auto;padding:18px 50px;border-radius:14px;border:3px solid #FFD740;
+  background:rgba(30,136,229,0.85);color:#FFF;font:bold 26px sans-serif;
+  -webkit-tap-highlight-color:transparent;touch-action:none;cursor:pointer}
+.has-touch #btn-start{display:block}
+#btn-resume{position:fixed;z-index:20;display:none;pointer-events:auto;padding:14px 40px;border-radius:12px;border:2px solid #FFF;
+  background:rgba(76,175,80,0.9);color:#FFF;font:bold 20px sans-serif;
+  left:50%;top:55%;transform:translateX(-50%)}
+#btn-restart{position:fixed;z-index:20;display:none;pointer-events:auto;padding:14px 40px;border-radius:12px;border:2px solid #FFF;
+  background:rgba(229,57,53,0.9);color:#FFF;font:bold 20px sans-serif;
+  left:50%;top:65%;transform:translateX(-50%)}
 </style>
 </head>
 <body>
 <canvas id="c"></canvas>
+<div id="btn-up" class="touch-btn">&#9650;</div>
+<div id="btn-down" class="touch-btn">&#9660;</div>
+<div id="btn-left" class="touch-btn">&#9664;</div>
+<div id="btn-right" class="touch-btn">&#9654;</div>
+<div id="btn-drift" class="touch-btn">DRIFT</div>
+<div id="btn-boost" class="touch-btn">BOOST</div>
+<div id="btn-pause" class="touch-btn">&#10074;&#10074;</div>
+<button id="btn-start" class="touch-ui">START RACE</button>
+<button id="btn-resume" class="touch-ui">RESUME</button>
+<button id="btn-restart" class="touch-ui">RESTART</button>
 <script>
 const canvas = document.getElementById('c');
 const ctx = canvas.getContext('2d');
@@ -182,30 +220,91 @@ const SFX = {
 const Input = {
   keys: {},
   justPressed: {},
+  touch: { up:false, down:false, left:false, right:false, drift:false, boost:false },
+  touchJust: { start:false, pause:false, resume:false, restart:false },
+  isTouchDevice: false,
 
   init() {
     window.addEventListener('keydown', e => {
       if (!this.keys[e.code]) this.justPressed[e.code] = true;
       this.keys[e.code] = true;
-      if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
+      if (['Space','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.code)) e.preventDefault();
     });
     window.addEventListener('keyup', e => {
       this.keys[e.code] = false;
     });
+
+    this.setupTouch();
   },
 
-  up() { return this.keys['ArrowUp'] || this.keys['KeyW']; },
-  down() { return this.keys['ArrowDown'] || this.keys['KeyS']; },
-  left() { return this.keys['ArrowLeft'] || this.keys['KeyA']; },
-  right() { return this.keys['ArrowRight'] || this.keys['KeyD']; },
-  drift() { return this.keys['Space']; },
-  boost() { return this.keys['ShiftLeft'] || this.keys['ShiftRight']; },
-  enter() { return this.justPressed['Enter']; },
-  pause() { return this.justPressed['KeyP']; },
-  restart() { return this.justPressed['KeyR']; },
+  setupTouch() {
+    const self = this;
+    const btnMap = {
+      'btn-up': 'up', 'btn-down': 'down',
+      'btn-left': 'left', 'btn-right': 'right',
+      'btn-drift': 'drift', 'btn-boost': 'boost'
+    };
+
+    function bindHold(id, key) {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.addEventListener('touchstart', e => { e.preventDefault(); self.touch[key] = true; el.classList.add('active'); SFX.resume(); }, {passive:false});
+      el.addEventListener('touchend', e => { e.preventDefault(); self.touch[key] = false; el.classList.remove('active'); }, {passive:false});
+      el.addEventListener('touchcancel', e => { self.touch[key] = false; el.classList.remove('active'); });
+    }
+
+    for (const [id, key] of Object.entries(btnMap)) bindHold(id, key);
+
+    const pauseBtn = document.getElementById('btn-pause');
+    if (pauseBtn) {
+      pauseBtn.addEventListener('touchstart', e => { e.preventDefault(); self.touchJust.pause = true; }, {passive:false});
+    }
+
+    const startBtn = document.getElementById('btn-start');
+    if (startBtn) {
+      startBtn.addEventListener('touchstart', e => { e.preventDefault(); self.touchJust.start = true; }, {passive:false});
+    }
+
+    const resumeBtn = document.getElementById('btn-resume');
+    if (resumeBtn) {
+      resumeBtn.addEventListener('touchstart', e => { e.preventDefault(); self.touchJust.resume = true; }, {passive:false});
+    }
+
+    const restartBtn = document.getElementById('btn-restart');
+    if (restartBtn) {
+      restartBtn.addEventListener('touchstart', e => { e.preventDefault(); self.touchJust.restart = true; }, {passive:false});
+    }
+
+    window.addEventListener('touchstart', () => {
+      if (!self.isTouchDevice) {
+        self.isTouchDevice = true;
+        document.body.classList.add('has-touch');
+      }
+      SFX.resume();
+    }, {passive:true, once:false});
+
+    if ('ontouchstart' in window || navigator.maxTouchPoints > 0) {
+      this.isTouchDevice = true;
+      document.body.classList.add('has-touch');
+    }
+  },
+
+  up() { return this.keys['ArrowUp'] || this.keys['KeyW'] || this.touch.up; },
+  down() { return this.keys['ArrowDown'] || this.keys['KeyS'] || this.touch.down; },
+  left() { return this.keys['ArrowLeft'] || this.keys['KeyA'] || this.touch.left; },
+  right() { return this.keys['ArrowRight'] || this.keys['KeyD'] || this.touch.right; },
+  drift() { return this.keys['Space'] || this.touch.drift; },
+  boost() { return this.keys['ShiftLeft'] || this.keys['ShiftRight'] || this.touch.boost; },
+  enter() { return this.justPressed['Enter'] || this.touchJust.start; },
+  pause() { return this.justPressed['KeyP'] || this.touchJust.pause; },
+  resume() { return this.justPressed['KeyP'] || this.touchJust.resume; },
+  restart() { return this.justPressed['KeyR'] || this.touchJust.restart; },
   mute() { return this.justPressed['KeyM']; },
 
-  clearJustPressed() { this.justPressed = {}; }
+  clearJustPressed() {
+    this.justPressed = {};
+    this.touchJust = { start:false, pause:false, resume:false, restart:false };
+  }
 };
 
 // ==================== TRACK SYSTEM ====================
@@ -1277,7 +1376,7 @@ const Game = {
     }
     if (Input.pause() && this.state === 'racing') {
       this.state = 'paused';
-    } else if (Input.pause() && this.state === 'paused') {
+    } else if (Input.resume() && this.state === 'paused') {
       this.state = 'racing';
     }
     if (Input.restart() && (this.state === 'finished' || this.state === 'paused')) {
@@ -1400,6 +1499,24 @@ const Game = {
 
     // speed lines during boost
     if (this.player.isBoosting) this.renderSpeedLines();
+
+    // touch button visibility
+    if (Input.isTouchDevice) {
+      const startBtn = document.getElementById('btn-start');
+      const resumeBtn = document.getElementById('btn-resume');
+      const restartBtn = document.getElementById('btn-restart');
+      const pauseBtn = document.getElementById('btn-pause');
+      const gameBtns = ['btn-up','btn-down','btn-left','btn-right','btn-drift','btn-boost'];
+
+      if (startBtn) startBtn.style.display = this.state === 'title' ? 'block' : 'none';
+      if (resumeBtn) resumeBtn.style.display = this.state === 'paused' ? 'block' : 'none';
+      if (restartBtn) restartBtn.style.display = (this.state === 'finished' || this.state === 'paused') ? 'block' : 'none';
+      if (pauseBtn) pauseBtn.style.display = this.state === 'racing' ? 'flex' : 'none';
+      for (const id of gameBtns) {
+        const el = document.getElementById(id);
+        if (el) el.style.display = this.state === 'racing' ? 'flex' : 'none';
+      }
+    }
   },
 
   renderTitle() {
@@ -1465,10 +1582,13 @@ const Game = {
     // controls
     ctx.fillStyle = 'rgba(255,255,255,0.65)';
     ctx.font = '14px sans-serif';
-    const controls = [
+    const controls = Input.isTouchDevice ? [
+      'On-screen buttons to Drive',
+      'DRIFT / BOOST buttons on right',
+      'Tap PAUSE to pause',
+    ] : [
       'Arrow Keys / WASD - Drive',
-      'Space - Drift',
-      'Shift - Use Boost',
+      'Space - Drift | Shift - Boost',
       'P - Pause | M - Mute | R - Restart',
     ];
     controls.forEach((line, i) => {
@@ -1476,10 +1596,17 @@ const Game = {
     });
 
     // start prompt
-    const alpha = 0.5 + Math.sin(this.frame * 0.06) * 0.4;
-    ctx.fillStyle = `rgba(255,215,64,${alpha})`;
-    ctx.font = 'bold 24px sans-serif';
-    ctx.fillText('Press ENTER to Start', cx, cy + 230);
+    if (Input.isTouchDevice) {
+      const alpha = 0.5 + Math.sin(this.frame * 0.06) * 0.4;
+      ctx.fillStyle = `rgba(255,215,64,${alpha})`;
+      ctx.font = 'bold 18px sans-serif';
+      ctx.fillText('Tap START RACE below', cx, cy + 210);
+    } else {
+      const alpha = 0.5 + Math.sin(this.frame * 0.06) * 0.4;
+      ctx.fillStyle = `rgba(255,215,64,${alpha})`;
+      ctx.font = 'bold 24px sans-serif';
+      ctx.fillText('Press ENTER to Start', cx, cy + 230);
+    }
   },
 
   renderCountdown() {
@@ -1664,12 +1791,16 @@ const Game = {
     ctx.font = 'bold 48px sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('PAUSED', canvas.width / 2, canvas.height / 2 - 20);
+    ctx.fillText('PAUSED', canvas.width / 2, canvas.height / 2 - 60);
 
     ctx.font = '18px sans-serif';
     ctx.fillStyle = 'rgba(255,255,255,0.7)';
-    ctx.fillText('Press P to Resume', canvas.width / 2, canvas.height / 2 + 30);
-    ctx.fillText('Press R to Restart', canvas.width / 2, canvas.height / 2 + 55);
+    if (Input.isTouchDevice) {
+      ctx.fillText('Tap buttons below', canvas.width / 2, canvas.height / 2);
+    } else {
+      ctx.fillText('Press P to Resume', canvas.width / 2, canvas.height / 2 + 30);
+      ctx.fillText('Press R to Restart', canvas.width / 2, canvas.height / 2 + 55);
+    }
   },
 
   renderFinished() {
@@ -1734,7 +1865,11 @@ const Game = {
     ctx.fillStyle = `rgba(255,255,255,${alpha})`;
     ctx.font = 'bold 20px sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText('Press R to Race Again', cx, cy + 160);
+    if (Input.isTouchDevice) {
+      ctx.fillText('Tap RESTART below', cx, cy + 160);
+    } else {
+      ctx.fillText('Press R to Race Again', cx, cy + 160);
+    }
   },
 
   renderSpeedLines() {
